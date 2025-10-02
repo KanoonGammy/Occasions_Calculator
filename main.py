@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+import io # <-- เพิ่ม Library นี้เข้ามา
 
 # --- ฟังก์ชันสำหรับการคำนวณ (ย้ายมาไว้ข้างบนเพื่อให้เรียกใช้ง่าย) ---
 
@@ -16,24 +17,20 @@ def generate_years_by_rule(row, rule_col, rules, end_limit, occasion_col_name, y
     start_year = row[year_col_name]
     rule_key = row[rule_col]
 
-    # หากไม่มีกฎสำหรับค่านั้นๆ ให้ trả về list ว่าง
     if rule_key not in rules:
         return []
 
     rule = rules[rule_key]
 
-    # กรณีเป็นประเภท "บวกเพิ่มทีละปี"
     if rule['type'] == 'increment':
         increment = rule['value']
         years = []
-        # เริ่มคำนวณจาก ปีเริ่มต้น + ค่าที่บวกเพิ่ม
         calculated_year = start_year + increment
         while calculated_year <= end_limit:
             years.append(calculated_year)
             calculated_year += increment
         return years
 
-    # กรณีเป็นประเภท "รอบปีพิเศษ"
     elif rule['type'] == 'anniversary':
         anniversary_years = rule['values']
         years = [start_year + ann_year for ann_year in anniversary_years if start_year + ann_year <= end_limit]
@@ -111,7 +108,6 @@ else:
 
     # --- ส่วนของการประมวลผล ---
     if not df.empty:
-        # แปลงชนิดข้อมูลคอลัมน์ปีก่อน
         df[year_col] = pd.to_numeric(df[year_col], errors='coerce')
         df.dropna(subset=[year_col], inplace=True)
         df[year_col] = df[year_col].astype(int)
@@ -129,16 +125,11 @@ else:
 
         if filter_col != "- ไม่ใช้ตัวกรอง -":
             st.sidebar.subheader("กำหนดกฎการคำนวณสำหรับแต่ละประเภท")
-            
             values_to_configure = sorted(df[filter_col].dropna().unique())
-
             for value in values_to_configure:
                 st.sidebar.markdown(f"**ตั้งค่าสำหรับ: `{value}`**")
-                
                 label_text = st.sidebar.text_input("ชื่อวาระโอกาส (Label)", value=f"วาระครบรอบสำหรับ {value}", key=f"label_{value}")
-                
                 rule_type = st.sidebar.radio("เลือกประเภทการคำนวณ", ("บวกเพิ่มทีละปี", "รอบปีพิเศษ"), key=f"type_{value}", horizontal=True)
-
                 if rule_type == "บวกเพิ่มทีละปี":
                     increment_val = st.sidebar.number_input("บวกเพิ่ม (ปี)", min_value=1, value=10, step=1, key=f"inc_{value}")
                     rules[value] = {'type': 'increment', 'value': increment_val, 'label': label_text}
@@ -151,7 +142,7 @@ else:
                         st.sidebar.error("กรุณาป้อนตัวเลขที่ถูกต้อง คั่นด้วยจุลภาค")
                         rules[value] = {'type': 'anniversary', 'values': [], 'label': label_text}
         
-        else: # กรณีไม่ใช้ตัวกรอง
+        else:
             st.sidebar.subheader("ตั้งค่าการคำนวณ (แบบปกติ)")
             increment_year = st.sidebar.number_input("บวกเพิ่มทีละ (ปี)", min_value=1, value=10, step=1)
             label_text = st.sidebar.text_input("ชื่อวาระโอกาส (Label)", value=f"ครบรอบทุก {increment_year} ปี")
@@ -161,7 +152,6 @@ else:
 
         # --- ส่วนของการคำนวณและแสดงผล ---
         st.subheader("ผลลัพธ์หลังการคำนวณ")
-
         df['ครบวาระโอกาส'] = df[filter_col].apply(lambda key: rules.get(key, {}).get('label', ''))
         df['Calculated_Years'] = df.apply(generate_years_by_rule, axis=1, args=(filter_col, rules, end_year_limit, occasion_col, year_col))
 
@@ -169,16 +159,10 @@ else:
         df_exploded.dropna(subset=['Display_Year'], inplace=True)
         df_exploded['Display_Year'] = df_exploded['Display_Year'].astype(int)
 
-        # --- สร้างลิสต์คอลัมน์ที่จะแสดงผลสุดท้าย (ปรับปรุงใหม่) ---
         display_columns = [occasion_col, 'Display_Year', 'ครบวาระโอกาส']
-        if day_col != "- ไม่เลือก -":
-            display_columns.append(day_col)
-        if month_col != "- ไม่เลือก -":
-            display_columns.append(month_col)
-        if other_cols:
-            display_columns.extend(other_cols)
-        
-        # กรองเอาเฉพาะคอลัมน์ที่มีอยู่จริงใน df_exploded เพื่อป้องกัน error
+        if day_col != "- ไม่เลือก -": display_columns.append(day_col)
+        if month_col != "- ไม่เลือก -": display_columns.append(month_col)
+        if other_cols: display_columns.extend(other_cols)
         display_columns = [col for col in display_columns if col in df_exploded.columns]
 
         final_df = df_exploded[display_columns].rename(columns={occasion_col: 'Occasion'}).sort_values('Display_Year').reset_index(drop=True)
@@ -203,23 +187,36 @@ else:
             filtered_df = final_df[(final_df['Display_Year'] >= start_range) & (final_df['Display_Year'] <= end_range)]
             st.write(f"ข้อมูลระหว่างปี **{start_range}** ถึง **{end_range}**")
             st.dataframe(filtered_df)
+            
+            # --- ส่วนของปุ่มดาวน์โหลด (ปรับปรุงใหม่ทั้งหมด) ---
             st.markdown("---")
+            
             @st.cache_data
-            def convert_df_to_csv(df_to_convert):
-                return df_to_convert.to_csv(index=False).encode('utf-8-sig')
-            csv_data = convert_df_to_csv(filtered_df)
-            st.download_button(label="📥 ดาวน์โหลดผลลัพธ์เป็นไฟล์ CSV", data=csv_data, file_name='calculated_years_data.csv', mime='text/csv')
+            def convert_df_to_excel(df_to_convert):
+                output = io.BytesIO()
+                with pd.ExcelWriter(output, engine='openpyxl') as writer:
+                    df_to_convert.to_excel(writer, index=False, sheet_name='CalculatedData')
+                processed_data = output.getvalue()
+                return processed_data
+
+            excel_data = convert_df_to_excel(filtered_df)
+
+            st.download_button(
+               label="📥 ดาวน์โหลดผลลัพธ์เป็นไฟล์ Excel",
+               data=excel_data,
+               file_name='calculated_years_data.xlsx', # <-- เปลี่ยนนามสกุลไฟล์
+               mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', # <-- เปลี่ยน MIME type
+            )
         else:
             st.warning("ไม่มีข้อมูลปีที่คำนวณได้ตามเงื่อนไขที่กำหนด")
     else:
         st.warning("ไม่มีข้อมูลให้แสดงผลหลังจากการกรอง")
 
-# --- ส่วนของเครดิต (เพิ่มท้ายสุด) ---
+# --- ส่วนของเครดิต ---
 st.sidebar.markdown("---")
 try:
     st.sidebar.image("handsome.jpg", use_column_width=True)
 except Exception:
-    # หากหาไฟล์ไม่เจอ ก็ไม่ต้องแสดงอะไรเลย
     pass
 st.sidebar.markdown("Powered by **นายธนาคาร จักรธำรงค์ (เกมมี่)**")
 st.sidebar.markdown("ติดต่อ `064-878-3639` หรือ `02-565-7972`")
